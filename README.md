@@ -61,7 +61,7 @@ A complete, production-ready storefront for [Shopper](https://shopperphp.com), b
 ## Requirements
 
 - PHP ^8.3
-- Laravel ^12.68 | ^13.27
+- Laravel ^12.71 | ^13.40
 - Shopper ^3.0
 
 ## Installation
