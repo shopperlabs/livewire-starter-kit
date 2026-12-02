@@ -9,10 +9,10 @@ stack: [livewire, alpinejs, blade]
 
 shopper: ^3.0
 php: ^8.3
-laravel: ^12.68|^13.27
+laravel: ^12.71|^13.40
 
 dependencies:
-  livewire/livewire: ^4.4
+  livewire/livewire: ^4.4.8
   livewire/flux: ^2.20
   livewire/blaze: ^1.0
   laravel/fortify: ^1.40
