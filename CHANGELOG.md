@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.2.1 - 2026-12-03
+
+The kit now requires Laravel 12.71 or 13.40 and no longer installs on Laravel 11: no Laravel 11 release fixes CVE-2026-128083 and CVE-2026-102279.
+
+### What's Changed
+
+* fix(security): require Laravel 12.71 or 13.40 by @mckenziearts in https://github.com/shopperlabs/livewire-starter-kit/pull/6
+
+**Full Changelog**: https://github.com/shopperlabs/livewire-starter-kit/compare/v1.2.0...v1.2.1
+
 ## v1.2.0 - 2026-07-24
 
 ### What's Changed
