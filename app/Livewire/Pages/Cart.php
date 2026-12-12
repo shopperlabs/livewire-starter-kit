@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Livewire\Pages;
 
+use App\Concerns\HandlesCartConflicts;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use DanHarrin\LivewireRateLimiting\Exceptions\TooManyRequestsException;
@@ -18,14 +19,15 @@ use Shopper\Cart\CartSessionManager;
 use Shopper\Cart\Discounts\DiscountValidator;
 use Shopper\Cart\Discounts\PromotionResolver;
 use Shopper\Cart\Exceptions\InsufficientStockException;
-use Shopper\Cart\Exceptions\InvalidDiscountException;
+use Shopper\Cart\Exceptions\QuantityRuleViolationException;
 use Shopper\Cart\Models\Cart as CartModel;
 use Shopper\Cart\Pipelines\CartPipelineContext;
+use Shopper\Core\Enum\PromotionSource;
 use Shopper\Core\Models\Discount;
 
 final class Cart extends Component
 {
-    use WithRateLimiting;
+    use HandlesCartConflicts, WithRateLimiting;
 
     public string $couponCode = '';
 
@@ -66,6 +68,10 @@ final class Cart extends Component
             $this->dispatch('notify', type: 'error', message: __('Not enough stock for this quantity.'));
 
             return;
+        } catch (QuantityRuleViolationException $exception) {
+            $this->dispatch('notify', type: 'error', message: $exception->getMessage());
+
+            return;
         }
 
         $this->refreshCart();
@@ -95,9 +101,10 @@ final class Cart extends Component
 
     /**
      * A code is only kept when it really applies to the cart: the promotion
-     * engine decides, and a code that would not discount anything is rolled back.
-     * One message for unknown and non-applicable codes, so codes cannot be
-     * enumerated.
+     * engine decides on a trial that is always rolled back, so a code that
+     * would not discount anything leaves the cart and its payment session
+     * untouched. One message for unknown and non-applicable codes, so codes
+     * cannot be enumerated.
      */
     public function applyCoupon(): void
     {
@@ -114,7 +121,7 @@ final class Cart extends Component
         $this->validate(['couponCode' => 'required|string|max:50']);
 
         $cart = $this->cart;
-        $code = trim($this->couponCode);
+        $code = mb_trim($this->couponCode);
         $discount = Discount::query()->where('code', $code)->first();
 
         if (! $cart || ! $discount instanceof Discount || ! $discount->is_active) {
@@ -125,20 +132,18 @@ final class Cart extends Component
 
         $manager = resolve(CartManager::class);
 
-        try {
-            DB::transaction(function () use ($cart, $code, $discount, $manager): void {
-                $manager->applyCoupon($cart, $code);
-                $context = $manager->calculate($cart);
+        $applied = $manager->withPaymentSessionLock($cart, function () use ($cart, $code, $discount, $manager): bool {
+            if (! $this->couponApplies($cart->unsetRelations()->refresh(), $code, $discount)) {
+                return false;
+            }
 
-                $applies = resolve(DiscountValidator::class)->validate($discount, $context)->valid
-                    && resolve(PromotionResolver::class)->wouldApply($discount, $context);
+            $manager->applyCoupon($cart, $code);
 
-                if (! $applies) {
-                    throw new InvalidDiscountException(__('This code is not valid for your cart.'));
-                }
-            });
-        } catch (InvalidDiscountException $exception) {
-            $this->addError('couponCode', $exception->getMessage());
+            return true;
+        });
+
+        if (! $applied) {
+            $this->addError('couponCode', __('This code is not valid for your cart.'));
 
             return;
         }
@@ -162,6 +167,26 @@ final class Cart extends Component
     {
         return view('pages.shop.cart')
             ->title(__('Cart'));
+    }
+
+    private function couponApplies(CartModel $cart, string $code, Discount $discount): bool
+    {
+        DB::beginTransaction();
+
+        try {
+            $cart->promotions()->firstOrCreate(
+                ['discount_id' => $discount->id],
+                ['source' => PromotionSource::Code->value, 'code' => $code],
+            );
+
+            $context = resolve(CartManager::class)->calculate($cart);
+
+            return resolve(DiscountValidator::class)->validate($discount, $context)->valid
+                && resolve(PromotionResolver::class)->wouldApply($discount, $context);
+        } finally {
+            DB::rollBack();
+            $cart->unsetRelations();
+        }
     }
 
     private function refreshCart(): void

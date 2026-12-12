@@ -7,19 +7,22 @@ namespace App\Livewire\Pages;
 use App\Actions\Cart\AddToCart;
 use App\Actions\Product\BuildVariantOptions;
 use App\Actions\Product\ResolveVariantAvailability;
+use App\Concerns\HandlesCartConflicts;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use DanHarrin\LivewireRateLimiting\Exceptions\TooManyRequestsException;
 use DanHarrin\LivewireRateLimiting\WithRateLimiting;
 use Illuminate\Contracts\View\View;
+use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
 use Shopper\Cart\Exceptions\InsufficientStockException;
 use Shopper\Cart\Exceptions\MissingPriceException;
+use Shopper\Cart\Exceptions\QuantityRuleViolationException;
 
 final class ProductShow extends Component
 {
-    use WithRateLimiting;
+    use HandlesCartConflicts, WithRateLimiting;
 
     #[Locked]
     public Product $product;
@@ -81,6 +84,28 @@ final class ProductShow extends Component
         }
     }
 
+    /**
+     * The selected variant, or every variant when none is selected yet, has
+     * no stock left and does not allow backorders.
+     */
+    #[Computed]
+    public function outOfStock(): bool
+    {
+        $unavailable = fn (array $variant): bool => $variant['stock'] <= 0 && ! $variant['allow_backorder'];
+
+        if ($this->variantMap !== []) {
+            if ($this->selectedVariant) {
+                $variant = collect($this->variantMap)->firstWhere('id', $this->selectedVariant->id);
+
+                return $variant === null || $unavailable($variant);
+            }
+
+            return collect($this->variantMap)->every($unavailable);
+        }
+
+        return $this->product->getStock() <= 0 && ! $this->product->allow_backorder;
+    }
+
     public function selectOption(int $attributeId, int $valueId): void
     {
         $this->selectedOptions[$attributeId] = $valueId;
@@ -120,6 +145,8 @@ final class ProductShow extends Component
             $this->dispatch('notify', type: 'error', message: __('Insufficient stock available.'));
         } catch (MissingPriceException) {
             $this->dispatch('notify', type: 'error', message: __('This product is not available in your currency.'));
+        } catch (QuantityRuleViolationException $exception) {
+            $this->dispatch('notify', type: 'error', message: $exception->getMessage());
         }
     }
 

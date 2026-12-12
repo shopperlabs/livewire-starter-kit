@@ -6,6 +6,7 @@ namespace App\Livewire\Pages;
 
 use App\Actions\Checkout\CreatePaymentSession;
 use App\Exceptions\CheckoutException;
+use App\Exceptions\ShippingAddressOutsideZoneException;
 use App\Http\Controllers\StripeReturnController;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\MessageBag;
@@ -54,7 +55,8 @@ final class StripePayment extends Component
 
             return;
         } catch (CheckoutException $exception) {
-            session()->flash('errors', (new ViewErrorBag)->put('default', new MessageBag(['payment' => $exception->getMessage()])));
+            $field = $exception instanceof ShippingAddressOutsideZoneException ? 'shippingCountryId' : 'payment';
+            session()->flash('errors', (new ViewErrorBag)->put('default', new MessageBag([$field => $exception->getMessage()])));
             $this->redirectRoute('shop.checkout', navigate: true);
 
             return;

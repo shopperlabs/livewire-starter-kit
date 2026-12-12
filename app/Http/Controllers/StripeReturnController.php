@@ -6,23 +6,26 @@ namespace App\Http\Controllers;
 
 use App\Actions\Checkout\CompleteCheckout;
 use App\Exceptions\CheckoutException;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Shopper\Cart\CartManager;
 use Shopper\Cart\CartSessionManager;
-use Shopper\Cart\Exceptions\DiscountLimitReachedException;
-use Shopper\Cart\Exceptions\InsufficientStockException;
-use Shopper\Cart\Exceptions\PriceChangedException;
 use Shopper\Cart\Models\Cart;
 use Shopper\Cart\Models\Contracts\Cart as CartContract;
-use Shopper\Core\Exceptions\CampaignBudgetExceededException;
-use Shopper\Payment\DataTransferObjects\PaymentResult;
+use Shopper\Core\Contracts\PaymentSessionGateway;
+use Shopper\Core\Exceptions\PaymentProviderUnavailableException;
 use Shopper\Payment\Exceptions\PaymentException;
 use Shopper\Payment\Facades\Payment;
 use Shopper\Payment\Models\PaymentTransaction;
 use Throwable;
 
+/**
+ * Stripe sends the customer here after the payment element confirmed the
+ * intent pinned on the cart. The order is created now; the payment status is
+ * settled from the provider events, never from the browser round trip.
+ */
 final class StripeReturnController
 {
     public const array PAID_STATUSES = ['authorized', 'captured', 'processing'];
@@ -60,15 +63,20 @@ final class StripeReturnController
 
         try {
             $order = resolve(CompleteCheckout::class)->handle($cart);
-        } catch (CheckoutException|PriceChangedException|InsufficientStockException|DiscountLimitReachedException|CampaignBudgetExceededException $exception) {
-            $this->release($cart, $payment);
+        } catch (LockTimeoutException) {
+            return redirect()->route('shop.cart')->withErrors(['order' => __('Your order is being processed, please check your orders in a moment.')]);
+        } catch (CheckoutException $exception) {
+            $this->release($cart);
+
+            if ($cart->isCompleted()) {
+                return redirect()->route('shop.checkout.success', ['order' => $cart->order_id]);
+            }
 
             return redirect()->route('shop.cart')->withErrors(['order' => $exception->getMessage()]);
         } catch (Throwable $exception) {
             report($exception);
-            $this->release($cart, $payment);
 
-            return redirect()->route('shop.cart')->withErrors(['order' => __('Order creation failed after payment. Your payment has been released.')]);
+            return redirect()->route('shop.cart')->withErrors(['order' => __('Your order is being processed, please check your orders in a moment.')]);
         }
 
         if ($isSessionCart) {
@@ -112,23 +120,36 @@ final class StripeReturnController
 
     /**
      * The order could not be created: give the money back and drop the
-     * session so the next attempt opens a fresh intent.
+     * session so the next attempt opens a fresh intent. A payment the provider
+     * cannot release yet stays pinned, so the customer is never charged twice.
      */
-    private function release(Cart $cart, PaymentResult $payment): void
+    private function release(Cart $cart): void
     {
-        $driver = Payment::driver('stripe');
+        $manager = resolve(CartManager::class);
 
         try {
-            match ($payment->status) {
-                'authorized' => $driver->cancelPayment((string) $payment->reference),
-                'captured' => $driver->refundPayment((string) $payment->reference, (int) $payment->amount, 'requested_by_customer'),
-                default => report(new CheckoutException("Payment {$payment->reference} still processing after a failed checkout.")),
-            };
-        } catch (Throwable $exception) {
-            report($exception);
-        }
+            $manager->withPaymentSessionLock($cart, function () use ($manager, $cart): void {
+                $session = $cart->refresh()->payment_session;
 
-        resolve(CartManager::class)->setPaymentSession($cart, null);
+                if ($session === null || $cart->isCompleted()) {
+                    return;
+                }
+
+                try {
+                    if (resolve(PaymentSessionGateway::class)->refund($session)) {
+                        $manager->setPaymentSession($cart, null);
+
+                        return;
+                    }
+                } catch (PaymentProviderUnavailableException $exception) {
+                    report($exception);
+                }
+
+                report(new CheckoutException("Payment {$session['reference']} could not be released after a failed checkout."));
+            });
+        } catch (LockTimeoutException) {
+            return;
+        }
     }
 
     private function fail(string $key, string $message): RedirectResponse

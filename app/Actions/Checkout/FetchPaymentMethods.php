@@ -10,15 +10,15 @@ use Shopper\Payment\Services\PaymentProcessingService;
 
 final readonly class FetchPaymentMethods
 {
-    public function __construct(
-        private PaymentProcessingService $payments,
-    ) {}
-
     /**
      * Drivers this storefront knows how to check out with. Add a driver here
      * once its payment page and return flow exist.
      */
     public const array SUPPORTED_DRIVERS = ['manual', 'stripe'];
+
+    public function __construct(
+        private PaymentProcessingService $payments,
+    ) {}
 
     /**
      * @return array<int, array<string, mixed>>

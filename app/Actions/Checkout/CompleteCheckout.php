@@ -5,14 +5,19 @@ declare(strict_types=1);
 namespace App\Actions\Checkout;
 
 use App\Exceptions\CheckoutException;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Shopper\Cart\Actions\CreateOrderFromCartAction;
 use Shopper\Cart\CartManager;
 use Shopper\Cart\Exceptions\CartCompletedException;
 use Shopper\Cart\Exceptions\DiscountLimitReachedException;
 use Shopper\Cart\Exceptions\InsufficientStockException;
+use Shopper\Cart\Exceptions\MissingPriceException;
 use Shopper\Cart\Exceptions\PriceChangedException;
+use Shopper\Cart\Exceptions\PromotionUnavailableException;
+use Shopper\Cart\Exceptions\QuantityRuleViolationException;
 use Shopper\Cart\Models\Cart;
 use Shopper\Cart\Pipelines\CartPipelineContext;
+use Shopper\Core\Contracts\PaymentSessionGateway;
 use Shopper\Core\Exceptions\CampaignBudgetExceededException;
 use Shopper\Core\Models\Contracts\Order;
 use Shopper\Payment\Actions\SettlePayment;
@@ -25,25 +30,33 @@ use Throwable;
 final readonly class CompleteCheckout
 {
     public function __construct(
-        private FetchDeliveryRates $deliveryRates,
+        private RefreshShipping $refreshShipping,
         private CartManager $cartManager,
         private CreateOrderFromCartAction $createOrderFromCart,
         private SettlePayment $settlePayment,
         private SyncPaymentWithProvider $syncPayment,
+        private PaymentSessionGateway $paymentSessions,
     ) {}
 
     /**
      * Turn the cart into an order. Addresses, delivery option, payment method
      * and payment session all live on the cart, so this is idempotent: a cart
-     * that already completed returns its order.
+     * that already completed returns its order. A payment the provider already
+     * collected keeps the prices, promotions and delivery it was taken for.
      *
      * @throws CheckoutException
-     * @throws PriceChangedException
-     * @throws InsufficientStockException
-     * @throws DiscountLimitReachedException
-     * @throws CampaignBudgetExceededException
+     * @throws LockTimeoutException
      */
     public function handle(Cart $cart): Order
+    {
+        if ($cart->isCompleted()) {
+            return $cart->order()->firstOrFail();
+        }
+
+        return $this->cartManager->withPaymentSessionLock($cart, fn (): Order => $this->complete($cart->unsetRelations()->refresh()));
+    }
+
+    private function complete(Cart $cart): Order
     {
         if ($cart->isCompleted()) {
             return $cart->order()->firstOrFail();
@@ -60,18 +73,54 @@ final readonly class CompleteCheckout
         }
 
         $this->ensurePaymentMethodAvailable($cart);
-
         $this->ensureEmail($cart);
-        $this->refreshShipping($cart);
+
+        $session = $cart->payment_session;
+        $checked = false;
+        $collected = null;
+        $isCollected = function () use ($session, &$checked, &$collected): ?bool {
+            if (! $checked) {
+                $collected = $session === null ? false : $this->paymentSessions->collected($session);
+                $checked = true;
+            }
+
+            return $collected;
+        };
+
+        $this->refreshShipping->handle($cart, $isCollected);
+
+        if ($session !== null && ($this->cartManager->needsRevalidation($cart) || ($cart->holdsProviderPaymentSession() && $cart->promotions()->where('computed_amount', '>', 0)->exists()))) {
+            $isCollected();
+        }
 
         try {
             $order = $this->createOrderFromCart->execute(
                 $cart,
                 fn (CartPipelineContext $context) => $this->guardPaymentSession($cart, $context->total),
                 fn (Order $order) => $this->recordInitiatedPayment($cart, $order),
+                fn (): bool => $cart->payment_session === $session && $isCollected() !== false,
             );
         } catch (CartCompletedException) {
             return $cart->refresh()->order()->firstOrFail();
+        } catch (CampaignBudgetExceededException|PromotionUnavailableException|DiscountLimitReachedException $exception) {
+            $this->cartManager->releasePaymentSession($cart);
+            $this->cartManager->calculate($cart->unsetRelations());
+
+            throw new CheckoutException($exception->getMessage());
+        } catch (InsufficientStockException|MissingPriceException|QuantityRuleViolationException $exception) {
+            throw new CheckoutException($exception->getMessage());
+        } catch (PriceChangedException $exception) {
+            $this->cartManager->reprice($cart);
+
+            throw new CheckoutException($exception->getMessage());
+        } catch (Throwable $exception) {
+            if (! $cart->refresh()->isCompleted()) {
+                throw $exception;
+            }
+
+            report($exception);
+            $order = $cart->order()->firstOrFail();
+            $order->wasRecentlyCreated = true;
         }
 
         $this->settle($cart, $order);
@@ -108,39 +157,6 @@ final readonly class CompleteCheckout
         }
 
         $this->cartManager->setEmail($cart, $email);
-    }
-
-    /**
-     * Re-quote the chosen delivery option right before it is frozen: a vanished
-     * option or a price increase is refused, a price drop is taken silently.
-     */
-    private function refreshShipping(Cart $cart): void
-    {
-        if (! $this->deliveryRates->requiresShipping($cart)) {
-            return;
-        }
-
-        if (! $cart->shipping_option_id) {
-            throw new CheckoutException(__('Select a delivery method first.'));
-        }
-
-        $option = collect($this->deliveryRates->handle($cart)['options'])
-            ->firstWhere('id', $cart->shipping_option_id);
-
-        if (! $option) {
-            throw new CheckoutException(__('The selected delivery method is no longer available.'));
-        }
-
-        $quoted = (int) $option['amount'];
-        $frozen = $cart->shipping_amount;
-
-        if ($frozen !== null && $quoted > $frozen) {
-            throw new CheckoutException(__('The delivery price changed, please choose your delivery method again.'));
-        }
-
-        if ($quoted !== $frozen) {
-            $this->cartManager->setShippingMethod($cart, $cart->shipping_option_id, $quoted);
-        }
     }
 
     /**

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\Actions\Product;
 
-use Illuminate\Database\Eloquent\Collection;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use Exception;
+use Illuminate\Database\Eloquent\Collection;
 use Shopper\Core\Enum\FieldType;
 
 final class BuildVariantOptions

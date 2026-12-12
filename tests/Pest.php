@@ -107,9 +107,9 @@ pest()->beforeEach(function (): void {
  * Put the cart in the state the payment step expects: addresses, delivery
  * option, payment method and email set.
  */
-function prepareCartForPayment(Shopper\Cart\Models\Cart $cart, Shopper\Core\Models\PaymentMethod $method): Shopper\Cart\Models\Cart
+function prepareCartForPayment(Shopper\Cart\Models\Cart $cart, PaymentMethod $method): Shopper\Cart\Models\Cart
 {
-    $manager = resolve(Shopper\Cart\CartManager::class);
+    $manager = resolve(CartManager::class);
     $address = [
         'first_name' => 'John',
         'last_name' => 'Doe',
@@ -121,7 +121,7 @@ function prepareCartForPayment(Shopper\Cart\Models\Cart $cart, Shopper\Core\Mode
 
     $manager->addAddress($cart, Shopper\Core\Enum\AddressType::Shipping, $address);
     $manager->addAddress($cart, Shopper\Core\Enum\AddressType::Billing, $address);
-    $manager->setShippingMethod($cart, "main-carrier:".test()->option->public_id, 700);
+    $manager->setShippingMethod($cart, 'main-carrier:'.test()->option->public_id, 700);
     $manager->setPaymentMethod($cart, $method->id);
     $manager->setEmail($cart, test()->user->email);
 

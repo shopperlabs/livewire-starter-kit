@@ -6,11 +6,15 @@ namespace App\Actions\Checkout;
 
 use App\Exceptions\CheckoutException;
 use Illuminate\Contracts\Cache\LockTimeoutException;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use Shopper\Cart\CartManager;
 use Shopper\Cart\Exceptions\CartCompletedException;
+use Shopper\Cart\Exceptions\MissingPriceException;
+use Shopper\Cart\Exceptions\PaymentSessionCollectedException;
+use Shopper\Cart\Exceptions\QuantityRuleViolationException;
 use Shopper\Cart\Models\Cart;
+use Shopper\Cart\Pipelines\CartPipelineContext;
+use Shopper\Core\Exceptions\PaymentProviderUnavailableException;
 use Shopper\Payment\Contracts\PaymentDriver;
 use Shopper\Payment\DataTransferObjects\PaymentResult;
 use Shopper\Payment\Exceptions\PaymentException;
@@ -22,6 +26,7 @@ final readonly class CreatePaymentSession
     public function __construct(
         private PaymentManager $paymentManager,
         private CartManager $cartManager,
+        private RefreshShipping $refreshShipping,
     ) {}
 
     /**
@@ -34,6 +39,23 @@ final readonly class CreatePaymentSession
      */
     public function handle(Cart $cart): PaymentResult
     {
+        try {
+            return $this->cartManager->withPaymentSessionLock($cart, fn (): PaymentResult => $this->pin($cart->unsetRelations()->refresh()));
+        } catch (LockTimeoutException) {
+            throw new CheckoutException(__('A payment is already being prepared for this cart, please try again in a moment.'));
+        } catch (PaymentProviderUnavailableException $exception) {
+            report($exception);
+
+            throw new CheckoutException(__('The payment provider is unavailable, please try again in a moment.'));
+        }
+    }
+
+    private function pin(Cart $cart): PaymentResult
+    {
+        if ($cart->isCompleted()) {
+            throw new CartCompletedException;
+        }
+
         $method = $cart->paymentMethod;
 
         if (! $method) {
@@ -49,82 +71,109 @@ final readonly class CreatePaymentSession
         }
 
         $driver = $this->paymentManager->driver($driverCode);
+        $retrieved = $this->retrieve($cart, $driver, $driverCode);
+
+        if ($retrieved?->isCollected()) {
+            return $retrieved;
+        }
 
         try {
-            return Cache::lock("cart:payment-session:{$cart->public_id}", 90)->block(3, fn (): PaymentResult => $this->pin($cart, $driver, $driverCode));
-        } catch (LockTimeoutException) {
-            throw new CheckoutException(__('A payment is already being prepared for this cart, please try again in a moment.'));
+            $this->reprice($cart);
+            $this->refreshShipping->handle($cart, fn (): bool => false);
+
+            $totals = $this->collectableTotals($cart);
+
+            if ($retrieved !== null && $this->resumable($cart, $retrieved, $totals->total)) {
+                return $retrieved;
+            }
+
+            if ($cart->payment_session !== null) {
+                $this->cartManager->releasePaymentSession($cart);
+                $totals = $this->collectableTotals($cart);
+            }
+
+            return $this->open($cart, $driver, $driverCode, $totals);
+        } catch (PaymentSessionCollectedException $exception) {
+            $collected = $this->retrieve($cart, $driver, $driverCode);
+
+            if ($collected?->isCollected()) {
+                return $collected;
+            }
+
+            throw new CheckoutException($exception->getMessage());
         }
     }
 
     /**
-     * Cancel a session the cart no longer points to, so a customer cannot pay
-     * an intent that will never become an order.
-     *
-     * @param  array<string, mixed>|null  $session
+     * The customer pays the current catalog price: a drop is taken silently,
+     * an increase is shown on the cart before any payment opens.
      */
-    public function cancel(?array $session): void
+    private function reprice(Cart $cart): void
     {
-        if (! $session || ! isset($session['reference'])) {
-            return;
-        }
+        $changes = $this->cartManager->reprice($cart);
 
         try {
-            $this->paymentManager->driver($session['driver'] ?? 'manual')->cancelPayment($session['reference']);
-        } catch (Throwable $exception) {
-            // An intent left open at the provider expires on its own.
-            report($exception);
+            $this->cartManager->assertSellable($cart);
+        } catch (MissingPriceException|QuantityRuleViolationException $exception) {
+            throw new CheckoutException($exception->getMessage());
+        }
+
+        if ($changes->contains(fn (array $change): bool => $change['to'] > $change['from'])) {
+            throw new CheckoutException(__('shopper-cart::exceptions.price_changed'));
         }
     }
 
-    private function pin(Cart $cart, PaymentDriver $driver, string $driverCode): PaymentResult
+    private function collectableTotals(Cart $cart): CartPipelineContext
     {
-        $cart->unsetRelations()->refresh();
+        $totals = $this->cartManager->calculate($cart);
 
-        if ($cart->isCompleted()) {
-            throw new CartCompletedException;
-        }
-
-        $amount = $this->cartManager->calculate($cart)->total;
-
-        if ($amount <= 0) {
+        if ($totals->total <= 0) {
             throw new CheckoutException(__('There is nothing to pay for this cart.'));
         }
 
-        return $this->resume($cart, $driver, $driverCode, $amount)
-            ?? $this->open($cart, $driver, $driverCode, $amount);
+        return $totals;
     }
 
-    private function resume(Cart $cart, PaymentDriver $driver, string $driverCode, int $amount): ?PaymentResult
+    /**
+     * Without retrieval the driver cannot tell whether the pinned session was
+     * paid, so a fresh one is opened. A provider that does not answer stops
+     * the checkout instead, as a second intent could be paid twice.
+     */
+    private function retrieve(Cart $cart, PaymentDriver $driver, string $driverCode): ?PaymentResult
     {
         $session = $cart->payment_session;
 
-        if (
-            ! $session
-            || ($session['driver'] ?? null) !== $driverCode
-            || ($session['amount'] ?? null) !== $amount
-            || ($session['currency'] ?? $cart->currency_code) !== $cart->currency_code
-            || ! isset($session['reference'])
-        ) {
+        if (! $session || ($session['driver'] ?? null) !== $driverCode || ! isset($session['reference']) || ! $driver->supportsRetrieval()) {
             return null;
         }
 
         try {
-            $result = $driver->retrievePayment($session['reference']);
-        } catch (PaymentException) {
-            return null;
+            return $driver->retrievePayment($session['reference']);
+        } catch (Throwable $exception) {
+            throw new PaymentProviderUnavailableException($exception);
         }
-
-        return $result->success ? $result : null;
     }
 
-    private function open(Cart $cart, PaymentDriver $driver, string $driverCode, int $amount): PaymentResult
+    private function resumable(Cart $cart, PaymentResult $retrieved, int $amount): bool
     {
-        $previous = $cart->payment_session;
+        $session = $cart->payment_session;
 
+        return $retrieved->success
+            && $session !== null
+            && ($session['amount'] ?? null) === $amount
+            && ($session['currency'] ?? $cart->currency_code) === $cart->currency_code
+            && ! $this->cartManager->holdsLapsedPromotion($cart);
+    }
+
+    /**
+     * Each attempt opens its intent under its own key, as the provider replays
+     * the outcome of a key for a day, errors included.
+     */
+    private function open(Cart $cart, PaymentDriver $driver, string $driverCode, CartPipelineContext $totals): PaymentResult
+    {
         try {
             $result = $driver->initiatePayment(
-                amount: $amount,
+                amount: $totals->total,
                 currency: $cart->currency_code,
                 context: [
                     'idempotency_key' => "cart_{$cart->public_id}_".Str::ulid(),
@@ -137,14 +186,19 @@ final readonly class CreatePaymentSession
             throw new CheckoutException(__('The payment provider is unavailable, please try again in a moment.'));
         }
 
-        $this->cartManager->setPaymentSession($cart, [
+        $stored = $this->cartManager->setPaymentSession($cart, [
             'driver' => $driverCode,
             'reference' => $result->reference,
-            'amount' => $amount,
+            'amount' => $totals->total,
             'currency' => $cart->currency_code,
+            'tax_inclusive' => $totals->taxInclusive,
         ]);
 
-        $this->cancel($previous);
+        if (! $stored) {
+            rescue(fn (): PaymentResult => $driver->cancelPayment((string) $result->reference));
+
+            throw new CartCompletedException;
+        }
 
         return $result;
     }

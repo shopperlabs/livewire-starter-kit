@@ -49,6 +49,10 @@
             <div class="mt-8 lg:mt-0">
                 <h1 class="font-heading text-3xl font-bold text-zinc-900 dark:text-white">{{ $product->name }}</h1>
 
+                @if ($this->outOfStock)
+                    <flux:badge size="sm" color="red" class="mt-2">{{ __('Out of stock') }}</flux:badge>
+                @endif
+
                 @php
                     $displayPrice = $selectedVariant?->getFormattedPrice() ?? $product->getFormattedPrice();
                 @endphp
@@ -126,8 +130,8 @@
                         </button>
                     </div>
 
-                    <flux:button variant="primary" wire:click="addToCart" wire:loading.attr="disabled" class="flex-1">
-                        <span wire:loading.remove wire:target="addToCart">{{ __('Add to Cart') }}</span>
+                    <flux:button variant="primary" wire:click="addToCart" wire:loading.attr="disabled" :disabled="$this->outOfStock" class="flex-1">
+                        <span wire:loading.remove wire:target="addToCart">{{ $this->outOfStock ? __('Out of stock') : __('Add to Cart') }}</span>
                         <span wire:loading wire:target="addToCart">{{ __('Adding...') }}</span>
                     </flux:button>
                 </div>

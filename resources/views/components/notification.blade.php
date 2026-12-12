@@ -15,6 +15,7 @@
         }
     }"
     x-on:notify.window="show($event.detail)"
+    @if ($notice = session()->pull('notify')) x-init="show(@js($notice)); $el.removeAttribute('x-init')" @endif
     x-show="shown"
     x-cloak
     x-transition:enter="transition ease-out duration-300"

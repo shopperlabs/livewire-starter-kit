@@ -6,11 +6,18 @@
             <span class="text-zinc-900 dark:text-white">{{ $collection->name }}</span>
         </nav>
 
-        <div>
-            <h1 class="font-heading text-3xl font-bold text-zinc-900 dark:text-white">{{ $collection->name }}</h1>
-            @if($collection->description)
-                <p class="mt-2 max-w-2xl text-sm text-zinc-500">{{ strip_tags($collection->description) }}</p>
-            @endif
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+                <h1 class="font-heading text-3xl font-bold text-zinc-900 dark:text-white">{{ $collection->name }}</h1>
+                @if($collection->description)
+                    <p class="mt-2 max-w-2xl text-sm text-zinc-500">{{ strip_tags($collection->description) }}</p>
+                @endif
+            </div>
+
+            <flux:select wire:model.live="sort" class="w-auto">
+                <flux:select.option value="latest">{{ __('Newest') }}</flux:select.option>
+                <flux:select.option value="name">{{ __('Name') }}</flux:select.option>
+            </flux:select>
         </div>
 
         @if($this->products->isEmpty())
