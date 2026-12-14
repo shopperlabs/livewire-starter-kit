@@ -85,6 +85,13 @@ final readonly class FetchDeliveryRates
         return ['options' => $options, 'warnings' => $warnings];
     }
 
+    public function shipsToZone(Cart $cart): bool
+    {
+        $cart->loadMissing(['zone.countries', 'addresses']);
+
+        return (bool) $cart->zone?->countries->contains($cart->shippingAddress()?->country_id);
+    }
+
     public function requiresShipping(Cart $cart): bool
     {
         $cart->loadMissing('lines.purchasable');

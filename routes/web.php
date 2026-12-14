@@ -23,7 +23,7 @@ Route::get('shop/{product:slug}', ProductShow::class)->name('shop.product');
 Route::get('categories', CategoryIndex::class)->name('shop.categories');
 Route::get('categories/{category:slug}', CategoryShow::class)->name('shop.category');
 Route::get('collections/{collection:slug}', CollectionShow::class)->name('shop.collection');
-Route::get('search', SearchProducts::class)->name('shop.search');
+Route::get('search', SearchProducts::class)->middleware('throttle:30,1')->name('shop.search');
 Route::get('cart', Cart::class)->name('shop.cart');
 
 // Checkout

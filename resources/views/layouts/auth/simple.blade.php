@@ -15,6 +15,8 @@
         </div>
     </div>
 
+    <x-notification />
+
     @fluxScripts
 </body>
 </html>

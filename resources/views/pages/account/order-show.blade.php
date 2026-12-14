@@ -15,7 +15,7 @@ new #[\Livewire\Attributes\Layout('layouts.account')] class extends Component {
         $this->order = $order->load([
             'items.product.media',
             'shippingAddress',
-            'shippingOption.carrier',
+            'shippingCarrier',
         ]);
     }
 }; ?>
@@ -72,7 +72,7 @@ new #[\Livewire\Attributes\Layout('layouts.account')] class extends Component {
             <x-card>
                 <h3 class="font-heading text-sm font-semibold text-zinc-900 dark:text-white">{{ __('Order summary') }}</h3>
                 @php
-                    $shippingPrice = $order->shipping_amount ?? $order->shippingOption?->price ?? 0;
+                    $shippingPrice = $order->shipping_amount ?? 0;
                     $itemsTotal = $order->price_amount - ($order->tax_amount ?? 0) - $shippingPrice;
                 @endphp
                 <dl class="mt-3 space-y-2 text-sm">
@@ -85,8 +85,8 @@ new #[\Livewire\Attributes\Layout('layouts.account')] class extends Component {
                     <div class="flex justify-between">
                         <dt class="text-zinc-500">
                             {{ __('Delivery') }}
-                            @if ($order->shippingOption?->carrier)
-                                <span class="text-zinc-400">({{ $order->shippingOption->carrier->name }})</span>
+                            @if ($order->shippingCarrier)
+                                <span class="text-zinc-400">({{ $order->shippingCarrier->name }})</span>
                             @endif
                         </dt>
                         <dd class="text-zinc-900 dark:text-white">

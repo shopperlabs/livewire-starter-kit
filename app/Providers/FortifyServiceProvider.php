@@ -6,6 +6,7 @@ namespace App\Providers;
 
 use App\Actions\Fortify\CreateNewUser;
 use App\Actions\Fortify\ResetUserPassword;
+use App\Actions\ZoneSessionManager;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -34,7 +35,15 @@ class FortifyServiceProvider extends ServiceProvider
     {
         // The guest cart follows the customer: merged into their open cart, or adopted as is.
         Event::listen(Login::class, static function (Login $event): void {
-            resolve(CartSessionManager::class)->associate($event->user);
+            $carts = resolve(CartSessionManager::class);
+            $carts->associate($event->user);
+
+            $cart = $carts->current();
+            $zone = ZoneSessionManager::getSession();
+
+            if ($cart && $zone && $cart->zone_id !== $zone->zoneId) {
+                rescue(fn () => ZoneSessionManager::moveCart($cart, $zone));
+            }
         });
 
         $this->configureActions();

@@ -56,18 +56,6 @@ final class AddressForm extends Component
     #[Locked]
     public Collection $countries;
 
-    /**
-     * Only countries of the current selling zone can be saved.
-     *
-     * @return array<string, mixed>
-     */
-    protected function rules(): array
-    {
-        return [
-            'country_id' => ['required', 'integer', Rule::in($this->countries->keys()->all())],
-        ];
-    }
-
     public function mount(?int $addressId = null): void
     {
         $address = $addressId
@@ -127,5 +115,17 @@ final class AddressForm extends Component
                 ? __('Update address')
                 : __('Add new address'),
         ]);
+    }
+
+    /**
+     * Only countries of the current selling zone can be saved.
+     *
+     * @return array<string, mixed>
+     */
+    protected function rules(): array
+    {
+        return [
+            'country_id' => ['required', 'integer', Rule::in($this->countries->keys()->all())],
+        ];
     }
 }

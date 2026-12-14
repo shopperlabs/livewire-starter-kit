@@ -104,56 +104,63 @@
                         <div class="grid grid-cols-2 gap-4">
                             <flux:field>
                                 <flux:label>{{ __('First name') }}</flux:label>
-                                <flux:input wire:model="shippingFirstName" />
-                                <flux:error name="shippingFirstName" />
+                                <flux:input wire:model="shippingFirstName" :aria-describedby="$errors->has('shippingFirstName') ? 'shippingFirstName-error' : null" />
+                                <flux:error name="shippingFirstName" id="shippingFirstName-error" />
                             </flux:field>
 
                             <flux:field>
                                 <flux:label>{{ __('Last name') }}</flux:label>
-                                <flux:input wire:model="shippingLastName" />
-                                <flux:error name="shippingLastName" />
+                                <flux:input wire:model="shippingLastName" :aria-describedby="$errors->has('shippingLastName') ? 'shippingLastName-error' : null" />
+                                <flux:error name="shippingLastName" id="shippingLastName-error" />
                             </flux:field>
                         </div>
 
                         <flux:field>
                             <flux:label>{{ __('Address') }}</flux:label>
-                            <flux:input wire:model="shippingAddress" />
-                            <flux:error name="shippingAddress" />
+                            <flux:input wire:model="shippingAddress" :aria-describedby="$errors->has('shippingAddress') ? 'shippingAddress-error' : null" />
+                            <flux:error name="shippingAddress" id="shippingAddress-error" />
                         </flux:field>
 
                         <flux:field>
                             <flux:label>{{ __('Apartment, suite, etc. (optional)') }}</flux:label>
-                            <flux:input wire:model="shippingAddressPlus" />
+                            <flux:input wire:model="shippingAddressPlus" :aria-describedby="$errors->has('shippingAddressPlus') ? 'shippingAddressPlus-error' : null" />
+                            <flux:error name="shippingAddressPlus" id="shippingAddressPlus-error" />
                         </flux:field>
 
                         <div class="grid grid-cols-2 gap-4">
                             <flux:field>
                                 <flux:label>{{ __('City') }}</flux:label>
-                                <flux:input wire:model="shippingCity" />
-                                <flux:error name="shippingCity" />
+                                <flux:input wire:model="shippingCity" :aria-describedby="$errors->has('shippingCity') ? 'shippingCity-error' : null" />
+                                <flux:error name="shippingCity" id="shippingCity-error" />
                             </flux:field>
 
                             <flux:field>
                                 <flux:label>{{ __('Postal code') }}</flux:label>
-                                <flux:input wire:model="shippingPostalCode" />
-                                <flux:error name="shippingPostalCode" />
+                                <flux:input wire:model="shippingPostalCode" :aria-describedby="$errors->has('shippingPostalCode') ? 'shippingPostalCode-error' : null" />
+                                <flux:error name="shippingPostalCode" id="shippingPostalCode-error" />
                             </flux:field>
 
                             <flux:field>
                                 <flux:label>{{ __('State / Province') }}</flux:label>
-                                <flux:input wire:model="shippingState" />
-                                <flux:error name="shippingState" />
+                                <flux:input wire:model="shippingState" :aria-describedby="$errors->has('shippingState') ? 'shippingState-error' : null" />
+                                <flux:error name="shippingState" id="shippingState-error" />
                             </flux:field>
 
                             <flux:field>
                                 <flux:label>{{ __('Country') }}</flux:label>
-                                <flux:input :value="\App\Actions\ZoneSessionManager::getSession()?->countryName" readonly />
+                                <flux:select wire:model="shippingCountryId" :placeholder="__('Select a country')" :aria-describedby="$errors->has('shippingCountryId') ? 'shippingCountryId-error' : null">
+                                    @foreach ($this->cart?->zone?->countries ?? [] as $country)
+                                        <flux:select.option :value="$country->id">{{ $country->name }}</flux:select.option>
+                                    @endforeach
+                                </flux:select>
+                                <flux:error name="shippingCountryId" id="shippingCountryId-error" />
                             </flux:field>
                         </div>
 
                         <flux:field>
                             <flux:label>{{ __('Phone (optional)') }}</flux:label>
-                            <flux:input type="tel" wire:model="shippingPhone" />
+                            <flux:input type="tel" wire:model="shippingPhone" :aria-describedby="$errors->has('shippingPhone') ? 'shippingPhone-error' : null" />
+                            <flux:error name="shippingPhone" id="shippingPhone-error" />
                         </flux:field>
 
                         <flux:button type="submit" variant="primary">

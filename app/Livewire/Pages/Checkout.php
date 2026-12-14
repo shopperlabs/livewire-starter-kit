@@ -5,36 +5,37 @@ declare(strict_types=1);
 namespace App\Livewire\Pages;
 
 use App\Actions\Checkout\CompleteCheckout;
-use App\Actions\Checkout\CreatePaymentSession;
 use App\Actions\Checkout\FetchDeliveryRates;
 use App\Actions\Checkout\FetchPaymentMethods;
 use App\Actions\ZoneSessionManager;
+use App\Concerns\HandlesCartConflicts;
 use App\Exceptions\CheckoutException;
+use App\Exceptions\ShippingAddressOutsideZoneException;
 use DanHarrin\LivewireRateLimiting\Exceptions\TooManyRequestsException;
 use DanHarrin\LivewireRateLimiting\WithRateLimiting;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Illuminate\Validation\Rule;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
 use Livewire\Attributes\Validate;
 use Livewire\Component;
 use Shopper\Cart\CartManager;
 use Shopper\Cart\CartSessionManager;
-use Shopper\Cart\Exceptions\DiscountLimitReachedException;
-use Shopper\Cart\Exceptions\InsufficientStockException;
-use Shopper\Cart\Exceptions\PriceChangedException;
+use Shopper\Cart\Exceptions\CartCompletedException;
 use Shopper\Cart\Models\Cart as CartModel;
 use Shopper\Cart\Models\CartAddress;
 use Shopper\Cart\Pipelines\CartPipelineContext;
+use Shopper\Core\Contracts\PaymentSessionGateway;
 use Shopper\Core\Enum\AddressType;
-use Shopper\Core\Exceptions\CampaignBudgetExceededException;
 use Shopper\Core\Models\Address;
 use Shopper\Payment\Services\PaymentProcessingService;
 use Throwable;
 
 final class Checkout extends Component
 {
-    use WithRateLimiting;
+    use HandlesCartConflicts, WithRateLimiting;
 
     #[Locked]
     public int $step = 1;
@@ -65,7 +66,6 @@ final class Checkout extends Component
     #[Validate('nullable|string|max:20')]
     public string $shippingPhone = '';
 
-    #[Locked]
     public ?int $shippingCountryId = null;
 
     #[Locked]
@@ -91,7 +91,24 @@ final class Checkout extends Component
             return;
         }
 
+        if (! resolve(FetchDeliveryRates::class)->shipsToZone($cart) && $this->paymentCollected($cart)) {
+            $this->redirectRoute('shop.checkout.stripe-return', ['payment_intent' => $cart->payment_session['reference']]);
+
+            return;
+        }
+
         $this->restoreFromCart($cart);
+        $this->shippingCountryId ??= ZoneSessionManager::getSession()?->countryId;
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    public function rules(): array
+    {
+        return [
+            'shippingCountryId' => ['required', 'integer', Rule::in($this->cart?->zone?->countries->modelKeys() ?? [])],
+        ];
     }
 
     #[Computed]
@@ -152,7 +169,7 @@ final class Checkout extends Component
             'city' => $this->shippingCity,
             'state' => $this->shippingState ?: null,
             'phone' => $this->shippingPhone ?: null,
-            'country_id' => $this->shippingCountryId ?? ZoneSessionManager::getSession()?->countryId,
+            'country_id' => $this->shippingCountryId,
         ];
 
         $manager = resolve(CartManager::class);
@@ -177,7 +194,13 @@ final class Checkout extends Component
             return;
         }
 
-        resolve(CartManager::class)->setShippingMethod($cart, $option['id'], (int) $option['amount']);
+        if (! resolve(FetchDeliveryRates::class)->shipsToZone($cart)) {
+            $this->backToAddress();
+
+            return;
+        }
+
+        resolve(CartManager::class)->setShippingMethod($cart, $option['id'], (int) $option['amount'], $option['name']);
         unset($this->cart, $this->cartContext);
 
         $this->loadPaymentMethods();
@@ -206,12 +229,14 @@ final class Checkout extends Component
         }
 
         $manager = resolve(CartManager::class);
-        $previousSession = $cart->payment_session;
-        $manager->setPaymentMethod($cart, (int) $method['id']);
-        $manager->setEmail($cart, auth()->user()->email);
 
-        if ($cart->payment_session === null) {
-            resolve(CreatePaymentSession::class)->cancel($previousSession);
+        try {
+            $manager->setPaymentMethod($cart, (int) $method['id']);
+            $manager->setEmail($cart, auth()->user()->email);
+        } catch (CartCompletedException) {
+            $this->redirect(route('shop.checkout.success', ['order' => $cart->refresh()->order_id]), navigate: true);
+
+            return;
         }
 
         if (($method['driver'] ?? null) === 'stripe') {
@@ -231,8 +256,12 @@ final class Checkout extends Component
             resolve(CartSessionManager::class)->forget();
 
             $this->redirect(route('shop.checkout.success', ['order' => $order->id]), navigate: true);
-        } catch (CheckoutException|PriceChangedException|InsufficientStockException|DiscountLimitReachedException|CampaignBudgetExceededException $e) {
+        } catch (ShippingAddressOutsideZoneException) {
+            $this->backToAddress();
+        } catch (CheckoutException $e) {
             $this->dispatch('notify', type: 'error', message: $e->getMessage());
+        } catch (LockTimeoutException) {
+            $this->dispatch('notify', type: 'error', message: __('Your order is being processed, please check your orders in a moment.'));
         } catch (Throwable $e) {
             report($e);
             $this->dispatch('notify', type: 'error', message: __('An error occurred while placing your order. Please try again.'));
@@ -268,6 +297,10 @@ final class Checkout extends Component
 
         if ($shipping) {
             $this->prefillFromCartAddress($shipping);
+
+            if (! resolve(FetchDeliveryRates::class)->shipsToZone($cart)) {
+                $this->shippingCountryId = null;
+            }
         } elseif ($this->savedAddresses->isNotEmpty()) {
             $default = $this->savedAddresses->firstWhere('shipping_default', true)
                 ?? $this->savedAddresses->first();
@@ -277,6 +310,18 @@ final class Checkout extends Component
 
         $this->selectedDeliveryOption = $cart->shipping_option_id;
         $this->paymentMethodId = $cart->payment_method_id ? (int) $cart->payment_method_id : null;
+    }
+
+    private function paymentCollected(CartModel $cart): bool
+    {
+        return $cart->holdsProviderPaymentSession()
+            && resolve(PaymentSessionGateway::class)->collected($cart->payment_session) === true;
+    }
+
+    private function backToAddress(): void
+    {
+        $this->step = 1;
+        $this->addError('shippingCountryId', (new ShippingAddressOutsideZoneException)->getMessage());
     }
 
     private function loadDeliveryOptions(): void

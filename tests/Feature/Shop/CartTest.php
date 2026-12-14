@@ -2,14 +2,25 @@
 
 declare(strict_types=1);
 
+use App\Actions\ZoneSessionManager;
+use App\DTO\CountryByZoneData;
 use App\Livewire\Pages\Cart;
 use App\Livewire\ZoneSelector;
-use App\Actions\ZoneSessionManager;
+use App\Models\Product;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Exceptions;
 use Livewire\Livewire;
+use Shopper\Cart\CartManager;
+use Shopper\Cart\Models\Cart as CartModel;
+use Shopper\Core\Contracts\Priceable;
+use Shopper\Core\Contracts\PriceResolver;
 use Shopper\Core\Models\Country;
 use Shopper\Core\Models\Currency;
 use Shopper\Core\Models\Discount;
 use Shopper\Core\Models\Zone;
+use Shopper\Core\Pricing\CatalogPriceResolver;
+use Shopper\Core\Pricing\PricingContext;
+use Shopper\Core\Pricing\ResolvedPrice;
 
 it('updates, removes and clears cart lines', function (): void {
     $line = $this->cart->lines()->sole();
@@ -87,6 +98,68 @@ it('throttles coupon attempts', function (): void {
         ->assertHasErrors('couponCode');
 
     expect($component->errors()->first('couponCode'))->toContain('Too many attempts');
+});
+
+it('leaves the cart as it was when moving it to another zone fails', function (): void {
+    $eur = Currency::query()->firstOrCreate(['code' => 'EUR'], ['name' => 'Euro', 'symbol' => '€', 'format' => '1.234,56 €']);
+    $france = Country::factory()->create(['cca2' => 'FR', 'name' => 'France']);
+    $europe = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $eur->id]);
+    $europe->countries()->attach($france);
+    $this->product->prices()->create(['amount' => 2300, 'currency_id' => $eur->id]);
+    $other = Product::factory()->standard()->publish()->create();
+    $other->prices()->create(['amount' => 1000, 'currency_id' => $this->zone->currency_id]);
+    $other->mutateStock($this->inventory->id, 10);
+    resolve(CartManager::class)->add($this->cart, $other->refresh(), 1);
+    $cart = prepareCartForPayment($this->cart, $this->paymentMethod);
+    CartModel::updating(fn (CartModel $updated) => $updated->isDirty('currency_code') ? throw new RuntimeException('Connection lost') : null);
+
+    expect(fn () => ZoneSessionManager::moveCart($cart, CountryByZoneData::fromArray([
+        'zone_id' => $europe->id,
+        'zone_name' => $europe->name,
+        'zone_code' => $europe->code,
+        'country_id' => $france->id,
+        'country_name' => $france->name,
+        'country_code' => 'FR',
+        'country_flag' => '',
+        'currency_code' => 'EUR',
+    ])))->toThrow(RuntimeException::class, 'Connection lost');
+
+    $cart = $cart->unsetRelations()->refresh();
+
+    expect($cart->zone_id)->toBe($this->zone->id)
+        ->and($cart->currency_code)->toBe('USD')
+        ->and($cart->payment_method_id)->toBe($this->paymentMethod->id)
+        ->and($cart->lines()->count())->toBe(2)
+        ->and($cart->shippingAddress()->country_id)->toBe($this->country->id);
+});
+
+it('empties the cart into the new currency when a line has no price there', function (): void {
+    $eur = Currency::query()->firstOrCreate(['code' => 'EUR'], ['name' => 'Euro', 'symbol' => '€', 'format' => '1.234,56 €']);
+    $france = Country::factory()->create(['cca2' => 'FR', 'name' => 'France']);
+    $europe = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $eur->id]);
+    $europe->countries()->attach($france);
+    $this->product->prices()->create(['amount' => 2300, 'currency_id' => $eur->id]);
+    $other = Product::factory()->standard()->publish()->create();
+    $other->prices()->create(['amount' => 1000, 'currency_id' => $this->zone->currency_id]);
+    $other->mutateStock($this->inventory->id, 10);
+    resolve(CartManager::class)->add($this->cart, $other->refresh(), 1);
+    Exceptions::fake();
+    app()->bind(PriceResolver::class, fn (): PriceResolver => new class implements PriceResolver
+    {
+        public function resolve(Priceable&Model $priceable, PricingContext $context): ?ResolvedPrice
+        {
+            return $context->currency() === 'EUR' ? null : resolve(CatalogPriceResolver::class)->resolve($priceable, $context);
+        }
+    });
+
+    Livewire::test(ZoneSelector::class)->call('selectZone', $france->id);
+
+    $this->cart->refresh();
+
+    expect($this->cart->zone_id)->toBe($europe->id)
+        ->and($this->cart->currency_code)->toBe('EUR')
+        ->and($this->cart->lines()->count())->toBe(0)
+        ->and(session('notify'))->toBe(['type' => 'error', 'message' => __(':count item(s) not available in :currency were removed from your cart.', ['count' => 2, 'currency' => 'EUR'])]);
 });
 
 it('re-prices the cart and resets the payment choice when the zone changes', function (): void {

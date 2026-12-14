@@ -9,6 +9,7 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\View\View;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Shopper\Core\Models\Collection;
@@ -20,12 +21,20 @@ final class CollectionShow extends Component
     #[Locked]
     public Collection $collection;
 
+    #[Url]
+    public string $sort = 'latest';
+
     public function mount(): void
     {
         abort_unless(
             $this->collection->published_at !== null && $this->collection->published_at->isPast(),
             404,
         );
+    }
+
+    public function updatedSort(): void
+    {
+        $this->resetPage();
     }
 
     /**
@@ -37,15 +46,20 @@ final class CollectionShow extends Component
         $currencyCode = current_currency();
         $priceConstraint = fn ($q) => $q->whereRelation('currency', 'code', $currencyCode)->with('currency');
 
-        return $this->collection->productsQuery()
+        $query = $this->collection->productsQuery()
             ->scopes('publish')
             ->with([
                 'media',
                 'brand',
                 'prices' => $priceConstraint,
-            ])
-            ->latest()
-            ->paginate(12);
+            ]);
+
+        $query = match ($this->sort) {
+            'name' => $query->orderBy('name'),
+            default => $query->latest(),
+        };
+
+        return $query->paginate(12);
     }
 
     public function render(): View

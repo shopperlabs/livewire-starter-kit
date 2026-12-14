@@ -36,3 +36,20 @@ it('finds products by name', function (): void {
         ->assertOk()
         ->assertSee($this->product->name);
 });
+
+it('flags a product without stock as out of stock', function (): void {
+    $this->product->mutateStock($this->inventory->id, -100);
+
+    Livewire\Livewire::test(App\Livewire\Pages\ProductShow::class, ['product' => $this->product->refresh()])
+        ->assertSet('outOfStock', true)
+        ->assertSee(__('Out of stock'));
+});
+
+it('sorts the products of a collection by name', function (): void {
+    $collection = Shopper\Core\Models\Collection::factory()->create(['type' => Shopper\Core\Enum\CollectionType::Manual, 'published_at' => now()->subDay()]);
+    $collection->products()->attach($this->product);
+
+    Livewire\Livewire::test(App\Livewire\Pages\CollectionShow::class, ['collection' => $collection])
+        ->set('sort', 'name')
+        ->assertSee($this->product->name);
+});
