@@ -61,8 +61,10 @@ A complete, production-ready storefront for [Shopper](https://shopperphp.com), b
 ## Requirements
 
 - PHP ^8.3
-- Laravel ^12.71 | ^13.40
+- Laravel ^12.77 | ^13.46
 - Shopper ^3.0
+
+For Shopper 2.x, use the [`v1.2.1` release](https://github.com/shopperlabs/livewire-starter-kit/tree/v1.2.1).
 
 ## Installation
 

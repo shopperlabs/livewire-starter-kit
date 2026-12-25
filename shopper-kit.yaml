@@ -7,9 +7,9 @@ preview: 'https://livewire-demo.shopperphp.com'
 docs: 'https://github.com/shopperlabs/livewire-starter-kit/blob/3.x/README.md'
 stack: [livewire, alpinejs, blade]
 
-shopper: ^3.0.0-rc.12
+shopper: ^3.0
 php: ^8.3
-laravel: ^12.71|^13.40
+laravel: ^12.77|^13.46
 
 screenshots:
   - .github/screenshots/home.webp
@@ -51,12 +51,12 @@ autoload_files:
   - app/helpers.php
 
 dependencies:
-  livewire/livewire: ^4.4.8
+  livewire/livewire: ^4.4.9
   livewire/flux: ^2.20
   livewire/blaze: ^1.0
   laravel/fortify: ^1.40
   danharrin/livewire-rate-limiting: ^2.3
-  shopper/stripe: ^3.0.0-rc.12
+  shopper/stripe: ^3.0
 
 dev_dependencies:
   laravel/boost: ^2.10
