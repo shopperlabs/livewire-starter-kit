@@ -54,7 +54,7 @@ dependencies:
   livewire/livewire: ^4.4.9
   livewire/flux: ^2.20
   livewire/blaze: ^1.0
-  laravel/fortify: ^1.40
+  laravel/fortify: ^1.45
   danharrin/livewire-rate-limiting: ^2.3
   shopper/stripe: ^3.0
 
