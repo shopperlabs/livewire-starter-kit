@@ -183,10 +183,10 @@ To add another payment provider, add its driver to `FetchPaymentMethods::SUPPORT
 
 | Package | Version | Purpose |
 |---------|---------|---------|
-| livewire/livewire | ^4.4 | Reactive components |
+| livewire/livewire | ^4.4.9 | Reactive components |
 | livewire/flux | ^2.20 | UI component library |
 | livewire/blaze | ^1.0 | Blade component compiler |
-| laravel/fortify | ^1.40 | Authentication backend |
+| laravel/fortify | ^1.45 | Authentication backend |
 | danharrin/livewire-rate-limiting | ^2.3 | Rate limiting on checkout and coupons |
 | shopper/stripe | ^3.0 | Stripe payment driver |
 
