@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Actions\Checkout\CompleteCheckout;
+use App\Actions\GetCountriesByZone;
 use App\Actions\ZoneSessionManager;
 use App\DTO\CountryByZoneData;
 use App\Exceptions\CheckoutException;
@@ -170,6 +171,7 @@ it('refuses an address without country when the session country is outside the c
     $canada = Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']);
     $north = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $this->zone->currency_id]);
     $north->countries()->attach($canada);
+    GetCountriesByZone::flush();
     ZoneSessionManager::setSession(CountryByZoneData::fromArray([
         'zone_id' => $north->id,
         'zone_name' => $north->name,
@@ -198,6 +200,7 @@ it('opens the checkout on the address step after the cart moved to another zone'
     $eur = Currency::query()->firstOrCreate(['code' => 'EUR'], ['name' => 'Euro', 'symbol' => '€', 'format' => '1.234,56 €']);
     $france = Country::factory()->create(['cca2' => 'FR', 'name' => 'France']);
     Zone::factory()->create(['is_enabled' => true, 'currency_id' => $eur->id])->countries()->attach($france);
+    GetCountriesByZone::flush();
     $this->product->prices()->create(['amount' => 2300, 'currency_id' => $eur->id]);
     prepareCartForPayment($this->cart, $this->paymentMethod);
 
@@ -347,6 +350,7 @@ it('moves the customer cart into the session zone on login', function (): void {
     $canada = Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']);
     $north = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $this->zone->currency_id]);
     $north->countries()->attach($canada);
+    GetCountriesByZone::flush();
     $this->cart->update(['customer_id' => $this->user->id]);
 
     Auth::logout();
@@ -366,6 +370,7 @@ it('logs the customer in when the cart cannot follow the session zone', function
     $canada = Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']);
     $north = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $this->zone->currency_id]);
     $north->countries()->attach($canada);
+    GetCountriesByZone::flush();
 
     Auth::logout();
     ZoneSessionManager::setSession(CountryByZoneData::fromArray([
@@ -393,6 +398,7 @@ it('tells the customer which items the login removed from the cart', function ()
     $canada = Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']);
     $north = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $cad->id]);
     $north->countries()->attach($canada);
+    GetCountriesByZone::flush();
 
     Auth::logout();
     ZoneSessionManager::setSession(CountryByZoneData::fromArray([
@@ -421,6 +427,7 @@ it('shows the items the login removed on the email verification page', function 
     $canada = Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']);
     $north = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $cad->id]);
     $north->countries()->attach($canada);
+    GetCountriesByZone::flush();
 
     Auth::logout();
     ZoneSessionManager::setSession(CountryByZoneData::fromArray([
@@ -446,6 +453,7 @@ it('drops the address country the new zone does not cover', function (): void {
     $eur = Currency::query()->firstOrCreate(['code' => 'EUR'], ['name' => 'Euro', 'symbol' => '€', 'format' => '1.234,56 €']);
     $france = Country::factory()->create(['cca2' => 'FR', 'name' => 'France']);
     Zone::factory()->create(['is_enabled' => true, 'currency_id' => $eur->id])->countries()->attach($france);
+    GetCountriesByZone::flush();
     $this->product->prices()->create(['amount' => 2300, 'currency_id' => $eur->id]);
     $cart = prepareCartForPayment($this->cart, $this->paymentMethod);
 

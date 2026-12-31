@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Actions\GetCountriesByZone;
 use App\Actions\ZoneSessionManager;
 use App\DTO\CountryByZoneData;
 use App\Models\Product;
@@ -65,6 +66,7 @@ pest()->beforeEach(function (): void {
     $this->country = Country::factory()->create(['cca2' => 'US', 'name' => 'United States']);
     $this->zone = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $usd->id]);
     $this->zone->countries()->attach($this->country);
+    GetCountriesByZone::flush();
 
     $carrier = Carrier::factory()->create(['name' => 'Main Carrier', 'slug' => 'main-carrier', 'is_enabled' => true]);
     $this->zone->carriers()->attach($carrier);

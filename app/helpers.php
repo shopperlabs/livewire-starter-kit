@@ -35,9 +35,7 @@ if (! function_exists('cartSession')) {
 if (! function_exists('current_currency')) {
     function current_currency(): string
     {
-        return ZoneSessionManager::checkSession()
-            ? ZoneSessionManager::getSession()->currencyCode
-            : shopper_currency();
+        return ZoneSessionManager::getSession()?->currencyCode ?? shopper_currency();
     }
 }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use App\DTO\CountryByZoneData;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Shopper\Cart\CartManager;
@@ -16,23 +17,27 @@ use Shopper\Core\Models\Zone;
 
 final class ZoneSessionManager
 {
+    public const string KEY = 'zone_country_code';
+
     public static function checkSession(): bool
     {
-        return session()->exists('zone');
+        return self::getSession() !== null;
     }
 
     public static function setSession(CountryByZoneData $zone): void
     {
-        if (self::checkSession()) {
-            session()->forget('zone');
-        }
-
-        session()->put('zone', $zone);
+        session()->put(self::KEY, $zone->countryCode);
     }
 
     public static function getSession(): ?CountryByZoneData
     {
-        return session()->get('zone');
+        $rows = resolve(GetCountriesByZone::class)->rows();
+        $countryCode = session()->get(self::KEY);
+
+        $row = Arr::first($rows, fn (array $row): bool => $row['country_code'] === $countryCode)
+            ?? (count($rows) === 1 ? $rows[0] : null);
+
+        return $row ? CountryByZoneData::fromArray($row) : null;
     }
 
     /**
