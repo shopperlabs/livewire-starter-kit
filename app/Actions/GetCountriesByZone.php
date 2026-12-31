@@ -16,16 +16,32 @@ final class GetCountriesByZone
 
     public const int CACHE_TTL = 7200;
 
+    public static function flush(): void
+    {
+        Cache::memo()->forget(self::CACHE_KEY.'_'.app()->getLocale());
+    }
+
+    /**
+     * @return Collection<int, CountryByZoneData>
+     */
     public function handle(): Collection
     {
+        return collect($this->rows())->map(fn (array $row): CountryByZoneData => CountryByZoneData::fromArray($row));
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function rows(): array
+    {
         $cacheKey = self::CACHE_KEY.'_'.app()->getLocale();
+        $ttl = fn (array $rows): int => $rows === [] ? 10 : self::CACHE_TTL;
 
-        return Cache::remember($cacheKey, self::CACHE_TTL, function (): Collection {
-            $zones = Zone::with(['currency', 'countries'])
-                ->scopes('enabled')
-                ->get();
-
-            $countriesByZone = $zones->map(fn (Zone $zone) => $zone->countries->map(fn (Country $country): CountryByZoneData => CountryByZoneData::fromArray([
+        return Cache::memo()->remember($cacheKey, $ttl, fn (): array => Zone::query()
+            ->with(['currency', 'countries'])
+            ->scopes('enabled')
+            ->get()
+            ->flatMap(fn (Zone $zone) => $zone->countries->map(fn (Country $country): array => [
                 'zone_id' => $zone->id,
                 'zone_name' => $zone->name,
                 'zone_code' => $zone->code,
@@ -34,9 +50,8 @@ final class GetCountriesByZone
                 'country_code' => $country->cca2,
                 'country_flag' => $country->svg_flag,
                 'currency_code' => $zone->currency->code,
-            ])));
-
-            return $countriesByZone->flatten(1);
-        });
+            ]))
+            ->values()
+            ->all());
     }
 }

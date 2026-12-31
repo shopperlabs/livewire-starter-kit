@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Actions\GetCountriesByZone;
 use App\Actions\ZoneSessionManager;
 use App\DTO\CountryByZoneData;
 use App\Livewire\Pages\Cart;
@@ -138,6 +139,7 @@ it('empties the cart into the new currency when a line has no price there', func
     $france = Country::factory()->create(['cca2' => 'FR', 'name' => 'France']);
     $europe = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $eur->id]);
     $europe->countries()->attach($france);
+    GetCountriesByZone::flush();
     $this->product->prices()->create(['amount' => 2300, 'currency_id' => $eur->id]);
     $other = Product::factory()->standard()->publish()->create();
     $other->prices()->create(['amount' => 1000, 'currency_id' => $this->zone->currency_id]);
@@ -167,6 +169,7 @@ it('re-prices the cart and resets the payment choice when the zone changes', fun
     $france = Country::factory()->create(['cca2' => 'FR', 'name' => 'France']);
     $europe = Zone::factory()->create(['is_enabled' => true, 'currency_id' => $eur->id]);
     $europe->countries()->attach($france);
+    GetCountriesByZone::flush();
     $this->product->prices()->create(['amount' => 2300, 'currency_id' => $eur->id]);
 
     $cart = prepareCartForPayment($this->cart, $this->paymentMethod);
@@ -181,4 +184,49 @@ it('re-prices the cart and resets the payment choice when the zone changes', fun
         ->and($cart->shipping_option_id)->toBeNull()
         ->and($cart->lines()->sole()->unit_price_amount)->toBe(2300)
         ->and(ZoneSessionManager::getSession()->currencyCode)->toBe('EUR');
+});
+
+it('ships to the only country of the store before the customer picks one', function (): void {
+    session()->forget(ZoneSessionManager::KEY);
+
+    expect(ZoneSessionManager::getSession()?->countryId)->toBe($this->country->id);
+
+    $this->zone->countries()->attach(Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']));
+    GetCountriesByZone::flush();
+
+    expect(ZoneSessionManager::getSession())->toBeNull();
+});
+
+it('asks a new visitor for a country only when the store ships to several', function (): void {
+    session()->forget(ZoneSessionManager::KEY);
+
+    Livewire::test(ZoneSelector::class)->assertSet('showModal', false);
+
+    $this->zone->countries()->attach(Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']));
+    GetCountriesByZone::flush();
+
+    Livewire::test(ZoneSelector::class)->assertSet('showModal', true);
+});
+
+it('finds the chosen country again in a session stored as JSON', function (): void {
+    $this->zone->countries()->attach(Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']));
+    GetCountriesByZone::flush();
+    ZoneSessionManager::setSession(resolve(GetCountriesByZone::class)->handle()->firstWhere('countryCode', 'CA'));
+
+    session()->replace(json_decode(json_encode(session()->all()), true));
+
+    expect(ZoneSessionManager::getSession()?->countryCode)->toBe('CA');
+});
+
+it('finds the countries of a zone enabled just after a visit to the storefront', function (): void {
+    $this->zone->update(['is_enabled' => false]);
+    GetCountriesByZone::flush();
+
+    expect(resolve(GetCountriesByZone::class)->handle())->toBeEmpty();
+
+    $this->zone->update(['is_enabled' => true]);
+    $this->travel(11)->seconds();
+    app()->forgetScopedInstances();
+
+    expect(resolve(GetCountriesByZone::class)->handle())->toHaveCount(1);
 });

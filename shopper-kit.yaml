@@ -64,3 +64,5 @@ dev_dependencies:
 post_install:
   - 'php artisan migrate'
   - 'php artisan storage:link'
+  - 'npm install -D @tailwindcss/typography@^0.5.19'
+  - 'npm run build'

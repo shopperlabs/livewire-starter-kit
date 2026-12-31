@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Actions\GetCountriesByZone;
 use App\Actions\ZoneSessionManager;
 use App\Livewire\Pages\Checkout;
 use App\Livewire\Pages\StripePayment;
@@ -30,8 +31,9 @@ beforeEach(function (): void {
     $this->stripe->allows('code')->andReturn('stripe');
     $this->stripe->allows('supportsRetrieval')->andReturnTrue();
 
+    $stripe = $this->stripe;
     resolve(PaymentManager::class)
-        ->extend('stripe', fn (): PaymentDriver => $this->stripe)
+        ->extend('stripe', fn (): PaymentDriver => $stripe)
         ->forgetDrivers();
 
     $method = PaymentMethod::factory()->create(['title' => 'Card', 'is_enabled' => true, 'driver' => 'stripe']);
@@ -234,6 +236,7 @@ it('keeps a paid payment when the customer picks another country of the same zon
     $this->stripe->shouldNotReceive('refundPayment', 'cancelPayment');
     $canada = Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']);
     $this->zone->countries()->attach($canada);
+    GetCountriesByZone::flush();
 
     Livewire::test(ZoneSelector::class)
         ->call('selectZone', $canada->id)
@@ -254,6 +257,7 @@ it('cancels the pending payment before the zone move writes to the cart', functi
     $eur = Currency::query()->firstOrCreate(['code' => 'EUR'], ['name' => 'Euro', 'symbol' => '€', 'format' => '1.234,56 €']);
     $france = Country::factory()->create(['cca2' => 'FR', 'name' => 'France']);
     Zone::factory()->create(['is_enabled' => true, 'currency_id' => $eur->id])->countries()->attach($france);
+    GetCountriesByZone::flush();
     $this->product->prices()->create(['amount' => 2300, 'currency_id' => $eur->id]);
     $outside = DB::transactionLevel();
 
@@ -275,6 +279,7 @@ it('cancels the pending payment before clearing an address country that left the
     $canada = Country::factory()->create(['cca2' => 'CA', 'name' => 'Canada']);
     $this->zone->countries()->detach($this->country);
     $this->zone->countries()->attach($canada);
+    GetCountriesByZone::flush();
     $outside = DB::transactionLevel();
 
     Livewire::test(ZoneSelector::class)->call('selectZone', $canada->id);

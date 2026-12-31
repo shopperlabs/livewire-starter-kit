@@ -9,7 +9,6 @@ use App\Models\Product;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
-use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Url;
 use Livewire\Component;
@@ -41,15 +40,11 @@ final class ProductIndex extends Component
     #[Computed]
     public function categories(): EloquentCollection
     {
-        return Cache::remember(
-            'shop.sidebar_categories',
-            7200,
-            fn (): EloquentCollection => Category::query()
-                ->scopes('enabled')
-                ->whereNull('parent_id')
-                ->orderBy('position')
-                ->get(['id', 'name', 'slug'])
-        );
+        return Category::query()
+            ->scopes('enabled')
+            ->whereNull('parent_id')
+            ->orderBy('position')
+            ->get(['id', 'name', 'slug']);
     }
 
     /** @return LengthAwarePaginator<int, Product> */

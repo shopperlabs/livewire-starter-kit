@@ -22,15 +22,7 @@ final class ZoneSelector extends Component
 
     public function mount(): void
     {
-        if (! ZoneSessionManager::checkSession()) {
-            $countries = $this->countries;
-
-            if ($countries->count() === 1) {
-                ZoneSessionManager::setSession($countries->first());
-            } else {
-                $this->showModal = $countries->isNotEmpty();
-            }
-        }
+        $this->showModal = ! ZoneSessionManager::checkSession() && $this->countries->isNotEmpty();
     }
 
     /**
@@ -51,7 +43,7 @@ final class ZoneSelector extends Component
             return;
         }
 
-        if ($selectedZone->countryId !== ZoneSessionManager::getSession()?->countryId) {
+        if (session()->get(ZoneSessionManager::KEY) !== $selectedZone->countryCode) {
             $cart = resolve(CartSessionManager::class)->current();
 
             if ($cart) {
@@ -73,6 +65,8 @@ final class ZoneSelector extends Component
 
     public function render(): View
     {
-        return view('livewire.zone-selector');
+        return view('livewire.zone-selector', [
+            'current' => ZoneSessionManager::getSession(),
+        ]);
     }
 }

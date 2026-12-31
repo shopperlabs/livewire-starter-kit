@@ -19,17 +19,23 @@ final class FeaturedCollections extends Component
     #[Computed]
     public function collections(): EloquentCollection
     {
-        return Cache::remember(
-            key: 'home.collections',
-            ttl: self::CACHE_TTL,
-            callback: fn (): EloquentCollection => Collection::query()
+        $ids = Cache::remember(
+            key: 'home.collection_ids',
+            ttl: fn (array $ids): int => $ids === [] ? 10 : self::CACHE_TTL,
+            callback: fn (): array => Collection::query()
                 ->has('products')
                 ->withCount('products')
-                ->with('media')
                 ->orderByDesc('products_count')
                 ->limit(3)
-                ->get(),
+                ->get()
+                ->modelKeys(),
         );
+
+        return Collection::query()
+            ->with('media')
+            ->findMany($ids)
+            ->sortBy(fn (Collection $collection): int => array_search($collection->id, $ids, true))
+            ->values();
     }
 
     public function render(): View
